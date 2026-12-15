@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-watch"
+version = "0.2.0"
+description = "Tiny scheduled checks that report only when something changes"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Gisa Citadelisa" }]
+keywords = ["agent", "monitoring", "watch", "cron", "telegram"]
+dependencies = []
+
+[project.scripts]
+agent-watch = "agent_watch.cli:main"
+
+[tool.setuptools]
+packages = ["agent_watch"]
