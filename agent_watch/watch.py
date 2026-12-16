@@ -23,8 +23,23 @@ class Check:
     interval_seconds: float = 3600
 
 
+def _canonical(value):
+    """Order-independent form, so equal values digest equally in
+    every process (set/dict repr order is not stable across runs)."""
+    if isinstance(value, dict):
+        return ("dict", tuple(sorted(
+            ((_canonical(k), _canonical(v)) for k, v in value.items()),
+            key=repr)))
+    if isinstance(value, (set, frozenset)):
+        return ("set", tuple(sorted(
+            (_canonical(v) for v in value), key=repr)))
+    if isinstance(value, (list, tuple)):
+        return ("seq", tuple(_canonical(v) for v in value))
+    return ("val", repr(value))
+
+
 def _digest(value) -> str:
-    return hashlib.sha256(repr(value).encode()).hexdigest()
+    return hashlib.sha256(repr(_canonical(value)).encode()).hexdigest()
 
 
 def _load_state(state_path) -> dict:
@@ -65,6 +80,15 @@ def watch(
     checks = list(checks)
     if not checks:
         return 0
+    names = [check.name for check in checks]
+    if len(set(names)) != len(names):
+        # State and schedule are keyed by name; duplicates would
+        # overwrite each other and re-report forever.
+        raise ValueError(f"duplicate check names: {sorted(names)}")
+    if rounds is None and any(c.interval_seconds <= 0 for c in checks):
+        # Forever with a zero interval is a busy loop hammering
+        # whatever the check touches.
+        raise ValueError("interval_seconds must be > 0 when rounds is None")
     last = _load_state(state_path) if state_path else {}
     next_due = {check.name: 0.0 for check in checks}
     sent = 0
@@ -81,7 +105,13 @@ def watch(
                 value = f"error: {exc}"
             digest = _digest(value)
             if last.get(check.name) != digest:
-                report(check.name, value)
+                try:
+                    report(check.name, value)
+                except Exception:
+                    # Delivery failed: do not mark it seen, so the
+                    # change is retried next pass instead of lost,
+                    # and one broken reporter cannot kill the watch.
+                    continue
                 last[check.name] = digest
                 sent += 1
                 if state_path:
