@@ -64,3 +64,39 @@ def test_state_persists_across_restarts(tmp_path):
 def test_summarize_shows_changed_line():
     assert "new line" in _summarize("old line\nkeep", "new line\nkeep")
     assert "hello world" in _summarize(None, "hello world")
+
+
+def test_digest_is_order_independent():
+    from agent_watch.watch import _digest
+    assert _digest({"a", "b", "c"}) == _digest({"c", "a", "b"})
+    assert _digest({"x": 1, "y": 2}) == _digest({"y": 2, "x": 1})
+    assert _digest([1, 2]) != _digest([2, 1])
+
+
+def test_duplicate_names_rejected():
+    try:
+        watch([Check("x", lambda: 1, 0), Check("x", lambda: 2, 0)],
+              lambda n, v: None, rounds=1, sleep=lambda s: None)
+    except ValueError:
+        return
+    raise AssertionError("duplicate names accepted")
+
+
+def test_zero_interval_forever_rejected():
+    try:
+        watch([Check("x", lambda: 1, 0)], lambda n, v: None,
+              rounds=None, sleep=lambda s: None)
+    except ValueError:
+        return
+    raise AssertionError("zero interval forever accepted")
+
+
+def test_failed_report_is_retried_not_lost():
+    attempts = []
+    def flaky_report(name, value):
+        attempts.append(value)
+        if len(attempts) == 1:
+            raise RuntimeError("telegram down")
+    sent = watch([Check("x", lambda: "v", 0)], flaky_report,
+                 rounds=2, sleep=lambda s: None)
+    assert attempts == ["v", "v"] and sent == 1
